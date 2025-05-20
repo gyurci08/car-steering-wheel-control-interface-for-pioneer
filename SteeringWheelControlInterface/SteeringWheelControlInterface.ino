@@ -14,85 +14,109 @@
 */
 
 
-
-
-
 #include <SPI.h>
-byte address = 0x11;
-int CS= 10;
-int i=0;
-int prevButton=0;
-int steeringWheelPin=A4;  
 
-//Button layout
-const int VOL_UP=1;
-const int VOL_DN=2;
-const int PREV_TR=3;
-const int NEXT_TR=4;
-const int MODE=5;
-const int MUTE=6;
+// --- Pin Definitions ---
+constexpr uint8_t CS_PIN = 10;
+constexpr uint8_t STEERING_WHEEL_PIN = A4;
+constexpr uint8_t MCP41XXX_CMD = 0x11;
 
+// --- Button Codes ---
+enum Button : uint8_t {
+  NONE = 0,
+  VOL_UP,
+  VOL_DN,
+  PREV_TR,
+  NEXT_TR,
+  MODE,
+  MUTE
+};
 
-void setup()
-{
-  pinMode (CS, OUTPUT);
-  pinMode (steeringWheelPin, INPUT);
+// --- Button Analog Ranges ---
+struct ButtonRange {
+  uint16_t min;
+  uint16_t max;
+  Button code;
+};
 
+const ButtonRange BUTTON_RANGES[] = {
+  {507, 509, VOL_UP},
+  {510, 511, VOL_DN},
+  {496, 498, PREV_TR},
+  {502, 505, NEXT_TR},
+  {487, 487, MODE},
+  {465, 465, MUTE}
+};
+constexpr size_t BUTTON_COUNT = sizeof(BUTTON_RANGES) / sizeof(BUTTON_RANGES[0]);
+
+// --- MCP41100 Potentiometer Values for Each Button ---
+constexpr uint8_t POT_VALUES[] = {
+  0,    // NONE
+  42,   // VOL_UP (16k)
+  62,   // VOL_DN (24k)
+  28,   // PREV_TR (11k)
+  21,   // NEXT_TR (8k)
+  4,    // MODE (1.6k)
+  8     // MUTE (3k)
+};
+
+// --- Button Labels for Serial Output ---
+const char* const BUTTON_LABELS[] = {
+  "None",
+  "Volume Up",
+  "Volume Down",
+  "Previous Track",
+  "Next Track",
+  "Mode",
+  "Mute"
+};
+
+// --- Globals ---
+Button prevButton = NONE;
+
+// --- Function Prototypes ---
+Button detectButton();
+void digitalPotWrite(uint8_t value);
+
+void setup() {
+  pinMode(CS_PIN, OUTPUT);
+  pinMode(STEERING_WHEEL_PIN, INPUT);
   Serial.begin(9600);
   SPI.begin();
-
-delay(100);
+  delay(100);
 }
 
-void loop()
-{
- int currButton=getR(); // get current pressed button code
-  if (currButton!=prevButton) { // if it has changed since last reading
-    delay(10);
-    currButton=getR(); // wait 10ms and read again to make sure this is not just some noise
-    if (currButton!=prevButton) { 
-      //Serial.println(currButton);
-      prevButton=currButton; 
-
-      // send command to car stereo, below values are for Pioneer head units
-     digitalPotWrite(0);
-      switch(currButton) {
-       case VOL_UP: digitalPotWrite(42); Serial.println("Volume Up"); break;  // 16kOhm
-       case VOL_DN: digitalPotWrite(62); Serial.println("Volume Down"); break;  // 24k    
-       case PREV_TR: digitalPotWrite(28); Serial.println("Previous Track"); break;  // 11k
-       case NEXT_TR: digitalPotWrite(21); Serial.println("Next Track"); break;  // 8k
-       case MODE: digitalPotWrite(4); Serial.println("Mode"); break;  // 1.6k
-       case MUTE: digitalPotWrite(8); Serial.println("Mute"); break;  // 3k
-       default: digitalPotWrite(0); break; // nothing
-     }
-   }
+void loop() {
+  Button currButton = detectButton();
+  if (currButton != prevButton) {
+    delay(10); // Debounce
+    currButton = detectButton();
+    if (currButton != prevButton) {
+      prevButton = currButton;
+      digitalPotWrite(POT_VALUES[currButton]);
+      if (currButton != NONE) {
+        Serial.println(BUTTON_LABELS[currButton]);
+      }
+    }
   }
-  delay(25);
+  delay(25); // Polling interval
 }
 
-
-int getR(){
-  int r=analogRead(steeringWheelPin);
-// Serial.println(r);
-
-  
-   // Below values are for Mazda 6 gg steering wheel controls and 10 kOhms known resistor
-  if (r>=507 && r<=509) return(VOL_UP);
-  if (r>=510 && r<=511) return(VOL_DN);
-  if (r>=496 && r<=498) return(PREV_TR);
-  if (r>=502 && r<=505) return(NEXT_TR);
-  if (r>=487 && r<=487) return(MODE);
-  if (r>=465 && r<=465) return(MUTE); 
-  return (0);
+// --- Detect which button is pressed based on analog value ---
+Button detectButton() {
+  int analogValue = analogRead(STEERING_WHEEL_PIN);
+  for (size_t i = 0; i < BUTTON_COUNT; ++i) {
+    if (analogValue >= BUTTON_RANGES[i].min && analogValue <= BUTTON_RANGES[i].max) {
+      return BUTTON_RANGES[i].code;
+    }
+  }
+  return NONE;
 }
 
-
-
-
-int digitalPotWrite(int value) //Function for MCP41100
-{
-  digitalWrite(CS, LOW);
-  SPI.transfer(address);
+// --- Write to the MCP41100 digital potentiometer ---
+void digitalPotWrite(uint8_t value) {
+  digitalWrite(CS_PIN, LOW);
+  SPI.transfer(MCP41XXX_CMD);
   SPI.transfer(value);
-  digitalWrite(CS, HIGH);
+  digitalWrite(CS_PIN, HIGH);
 }
