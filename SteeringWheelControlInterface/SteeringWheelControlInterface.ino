@@ -1,22 +1,8 @@
-/*
-  Original code: https://www.instructables.com/Digital-Potentiometer-MCP41100-and-Arduino/
-  and https://forum.arduino.cc/t/steering-wheel-remote-audio-control/223878/6
-  
-  This code used to control the digital potentiometer
-  MCP41100-E/P connected to  arduino Board.
-  CS    >>> D10
-  SCLK  >>> D13
-  DI    >>> D11
-  PBO, Audio jack GND   >>> GND
-  PW0   >>> Pioneer radio over jack tip.
-  5v    >>> Car's steering wheel input cable.
-  A4    >>> Car's steering wheel output cable.
-*/
-
-
 #include <SPI.h>
 
-// --- Pin Definitions ---
+// --- CONFIGURABLES ---
+#define DEBUG_MODE 1  // Set to 1 to enable debug output, 0 to disable
+
 constexpr uint8_t CS_PIN = 10;
 constexpr uint8_t STEERING_WHEEL_PIN = A4;
 constexpr uint8_t MCP41XXX_CMD = 0x11;
@@ -71,40 +57,74 @@ const char* const BUTTON_LABELS[] = {
   "Mute"
 };
 
-// --- Globals ---
+// --- Smoothing Config ---
+constexpr size_t NUM_READINGS = 10;
+int readings[NUM_READINGS] = {0};
+size_t readIndex = 0;
+long total = 0;
+
+// --- Debounce Config ---
+const unsigned long debounceDelay = 10; // ms
+
+// --- State ---
 Button prevButton = NONE;
+Button lastStableButton = NONE;
+unsigned long lastDebounceTime = 0;
 
 // --- Function Prototypes ---
-Button detectButton();
+Button detectButton(int analogValue);
 void digitalPotWrite(uint8_t value);
+int getSmoothedAnalog(uint8_t pin);
 
 void setup() {
   pinMode(CS_PIN, OUTPUT);
   pinMode(STEERING_WHEEL_PIN, INPUT);
   Serial.begin(9600);
   SPI.begin();
+
+  // Initialize smoothing buffer
+  int initial = analogRead(STEERING_WHEEL_PIN);
+  for (size_t i = 0; i < NUM_READINGS; ++i) {
+    readings[i] = initial;
+    total += initial;
+  }
   delay(100);
 }
 
 void loop() {
-  Button currButton = detectButton();
-  if (currButton != prevButton) {
-    delay(10); // Debounce
-    currButton = detectButton();
-    if (currButton != prevButton) {
-      prevButton = currButton;
-      digitalPotWrite(POT_VALUES[currButton]);
-      if (currButton != NONE) {
-        Serial.println(BUTTON_LABELS[currButton]);
-      }
+  // --- Analog Input Smoothing ---
+  total -= readings[readIndex];
+  readings[readIndex] = analogRead(STEERING_WHEEL_PIN);
+  total += readings[readIndex];
+  readIndex = (readIndex + 1) % NUM_READINGS;
+  int smoothedValue = total / NUM_READINGS;
+
+#if DEBUG_MODE
+  Serial.print("Raw analog: "); Serial.print(readings[(readIndex + NUM_READINGS - 1) % NUM_READINGS]);
+  Serial.print(" | Smoothed: "); Serial.println(smoothedValue);
+#endif
+
+  // --- Button Detection & Non-blocking Debounce ---
+  Button currButton = detectButton(smoothedValue);
+  unsigned long now = millis();
+
+  if (currButton != lastStableButton) {
+    lastDebounceTime = now;
+    lastStableButton = currButton;
+  }
+
+  if ((now - lastDebounceTime) > debounceDelay && currButton != prevButton) {
+    prevButton = currButton;
+    digitalPotWrite(POT_VALUES[currButton]);
+    if (currButton != NONE) {
+      Serial.println(BUTTON_LABELS[currButton]);
     }
   }
-  delay(25); // Polling interval
+  // No blocking delay here!
 }
 
 // --- Detect which button is pressed based on analog value ---
-Button detectButton() {
-  int analogValue = analogRead(STEERING_WHEEL_PIN);
+Button detectButton(int analogValue) {
   for (size_t i = 0; i < BUTTON_COUNT; ++i) {
     if (analogValue >= BUTTON_RANGES[i].min && analogValue <= BUTTON_RANGES[i].max) {
       return BUTTON_RANGES[i].code;
