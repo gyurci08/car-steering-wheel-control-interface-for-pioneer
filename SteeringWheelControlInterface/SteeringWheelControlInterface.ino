@@ -1,13 +1,12 @@
 #include <SPI.h>
 
-// MCP41100 SPI address
-const byte MCP41100_ADDRESS = 0x11;
-const int CS_PIN = 10;
-const int STEERING_WHEEL_PIN = A4;
+// Pin Definitions
+const int CS = 10;
+const int steeringWheelPin = A4;
 
-// Gombkódok (enum)
+// Button Codes
 enum Button {
-  NONE = 0,
+  BUTTON_NONE = 0,
   VOL_UP,
   VOL_DN,
   PREV_TR,
@@ -16,98 +15,140 @@ enum Button {
   MUTE
 };
 
-// Gombhoz tartozó MCP41100 értékek és szövegek
-struct ButtonAction {
-  int potValue;
-  const char* label;
+// MCP41100 Address
+const byte address = 0x11;
+
+// Button Value Ranges (updated to your values)
+const int BUTTON_RANGES[][2] = {
+  {1000, 1010},   // VOL_UP
+  {1016, 1020},   // VOL_DN
+  {967, 970},     // PREV_TR
+  {991, 994},     // NEXT_TR
+  {924, 927},     // MODE
+  {847, 849}      // MUTE
 };
 
-const ButtonAction buttonActions[] = {
-  {0,         "None"},          // NONE
-  {42,        "Volume Up"},     // VOL_UP
-  {62,        "Volume Down"},   // VOL_DN
-  {28,        "Previous Track"},// PREV_TR
-  {21,        "Next Track"},    // NEXT_TR
-  {4,         "Mode"},          // MODE
-  {8,         "Mute"}           // MUTE
+// Resistance values for each button
+const int BUTTON_RESISTANCES[] = {
+  0,      // NONE
+  42,     // VOL_UP
+  62,     // VOL_DN
+  28,     // PREV_TR
+  21,     // NEXT_TR
+  4,      // MODE
+  8       // MUTE
 };
 
-// Gomb analóg tartományai (min, max)
-struct ButtonRange {
-  int minVal;
-  int maxVal;
-};
+// Debounce variables
+unsigned long lastDebounceTime = 0;
+const unsigned long debounceDelay = 50;
+Button lastStableButton = BUTTON_NONE;
+Button currentButton = BUTTON_NONE;
 
-const ButtonRange buttonRanges[] = {
-  {0, 0},         // NONE, nem használjuk
-  {1007, 1008},     // VOL_UP
-  {1016, 1018},     // VOL_DN
-  {967, 968},     // PREV_TR
-  {992, 993},     // NEXT_TR
-  {924, 925},     // MODE
-  {847, 848}      // MUTE
-};
-
-// Állapot
-Button prevButton = NONE;
-
-// Átlagolt analóg olvasás
-int readAnalogAveraged(int pin, int samples = 8) {
-  long sum = 0;
-  for (int i = 0; i < samples; i++) {
-    sum += analogRead(pin);
-    delay(2); // Kis várakozás a minták között
-  }
-  return sum / samples;
-}
-
-// Gomb olvasása az analóg bemenetről átlagolással
-Button readButton() {
-  int value = readAnalogAveraged(STEERING_WHEEL_PIN);
-  Serial.print("Analog read (avg): ");
-  Serial.println(value);
-  for (int i = 1; i <= MUTE; ++i) {
-    if (value >= buttonRanges[i].minVal && value <= buttonRanges[i].maxVal) {
-      return static_cast<Button>(i);
-    }
-  }
-  return NONE;
-}
-
-// Gomb esemény kezelése
-void handleButton(Button btn) {
-  digitalPotWrite(buttonActions[NONE].potValue); // reset
-  if (btn != NONE) {
-    digitalPotWrite(buttonActions[btn].potValue);
-    Serial.println(buttonActions[btn].label);
-  }
-}
+// Volume averaging variables
+const int VOL_AVG_SAMPLES = 5;
+unsigned long lastVolumePress = 0;
+const unsigned long VOL_REPEAT_DELAY = 200;  // Repeat rate for held buttons
 
 void setup() {
-  pinMode(CS_PIN, OUTPUT);
-  pinMode(STEERING_WHEEL_PIN, INPUT);
+  pinMode(CS, OUTPUT);
+  pinMode(steeringWheelPin, INPUT);
   Serial.begin(9600);
   SPI.begin();
   delay(100);
 }
 
 void loop() {
-  Button currButton = readButton();
-  if (currButton != prevButton) {
-    delay(10); // debounce
-    Button checkButton = readButton();
-    if (currButton == checkButton) {
-      prevButton = currButton;
-      handleButton(currButton);
+  Button detectedButton = getButton();
+  
+  // Debounce logic
+  if (detectedButton != currentButton) {
+    lastDebounceTime = millis();
+    currentButton = detectedButton;
+  }
+  
+  if ((millis() - lastDebounceTime) > debounceDelay) {
+    if (currentButton != lastStableButton) {
+      lastStableButton = currentButton;
+      handleButton(lastStableButton);
+      
+      // Reset volume repeat timer on new press
+      if (lastStableButton == VOL_UP || lastStableButton == VOL_DN) {
+        lastVolumePress = millis();
+      }
+    }
+    
+    // Handle volume button repeats
+    if ((lastStableButton == VOL_UP || lastStableButton == VOL_DN) && 
+        (millis() - lastVolumePress) > VOL_REPEAT_DELAY) {
+      handleButton(lastStableButton);
+      lastVolumePress = millis();
     }
   }
-  delay(25);
+  delay(10);
 }
 
-// MCP41100 vezérlése
+Button getButton() {
+  int r = analogRead(steeringWheelPin);
+   // Serial.println(r);  // Uncomment for debugging
+
+  // Handle VOL_UP with averaging
+  if (r >= BUTTON_RANGES[0][0] && r <= BUTTON_RANGES[0][1]) {
+    int avg = getAveragedReading(VOL_AVG_SAMPLES);
+    if (avg >= BUTTON_RANGES[0][0] && avg <= BUTTON_RANGES[0][1]) {
+      return VOL_UP;
+    }
+  }
+  
+  // Handle VOL_DN with averaging
+  if (r >= BUTTON_RANGES[1][0] && r <= BUTTON_RANGES[1][1]) {
+    int avg = getAveragedReading(VOL_AVG_SAMPLES);
+    if (avg >= BUTTON_RANGES[1][0] && avg <= BUTTON_RANGES[1][1]) {
+      return VOL_DN;
+    }
+  }
+  
+  // Other buttons (single reading)
+  for (int i = 2; i < 6; i++) {
+    if (r >= BUTTON_RANGES[i][0] && r <= BUTTON_RANGES[i][1]) {
+      return (Button)(i + 1);
+    }
+  }
+  
+  return BUTTON_NONE;
+}
+
+int getAveragedReading(int samples) {
+  int total = 0;
+  for (int i = 0; i < samples; i++) {
+    total += analogRead(steeringWheelPin);
+    delay(2);  // Short delay between samples
+  }
+  return total / samples;
+}
+
+void handleButton(Button btn) {
+  if (btn == BUTTON_NONE) {
+    digitalPotWrite(0);
+    return;
+  }
+  
+  digitalPotWrite(BUTTON_RESISTANCES[btn]);
+  
+  switch (btn) {
+    case VOL_UP:   Serial.println("Volume Up"); break;
+    case VOL_DN:   Serial.println("Volume Down"); break;
+    case PREV_TR:  Serial.println("Previous Track"); break;
+    case NEXT_TR:  Serial.println("Next Track"); break;
+    case MODE:     Serial.println("Mode"); break;
+    case MUTE:     Serial.println("Mute"); break;
+    default:       break;
+  }
+}
+
 void digitalPotWrite(int value) {
-  digitalWrite(CS_PIN, LOW);
-  SPI.transfer(MCP41100_ADDRESS);
+  digitalWrite(CS, LOW);
+  SPI.transfer(address);
   SPI.transfer(value);
-  digitalWrite(CS_PIN, HIGH);
+  digitalWrite(CS, HIGH);
 }
