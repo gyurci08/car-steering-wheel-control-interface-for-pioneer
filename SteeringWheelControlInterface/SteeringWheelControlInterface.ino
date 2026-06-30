@@ -59,10 +59,10 @@ void loop()
       switch(currButton) {
        case VOL_UP: digitalPotWrite(42); Serial.println("Volume Up"); break;  // 16kOhm
        case VOL_DN: digitalPotWrite(62); Serial.println("Volume Down"); break;  // 24k    
-       case PREV_TR: digitalPotWrite(28); Serial.println("Previous Track"); break;  // 11k
-       case NEXT_TR: digitalPotWrite(21); Serial.println("Next Track"); break;  // 8k
-       case MODE: digitalPotWrite(4); Serial.println("Mode"); break;  // 1.6k
-       case MUTE: digitalPotWrite(8); Serial.println("Mute"); break;  // 3k
+       case PREV_TR: digitalPotWrite(28); Serial.println("Previous Track"); break;  // 11.25k
+       case NEXT_TR: digitalPotWrite(21); Serial.println("Next Track"); break;  // 8.2k
+       case MODE: digitalPotWrite(4); Serial.println("Mode"); break;  // 1.2k
+       case MUTE: digitalPotWrite(8); Serial.println("Mute"); break;  // 3.5k
        default: digitalPotWrite(0); break; // nothing
      }
    }
@@ -73,16 +73,16 @@ void loop()
 
 int getR(){
   int r=analogRead(steeringWheelPin);
-// Serial.println(r);
+  Serial.println(r);
 
   
    // Below values are for Mazda 6 gg steering wheel controls and 10 kOhms known resistor
-  if (r>=507 && r<=509) return(VOL_UP);
-  if (r>=510 && r<=511) return(VOL_DN);
-  if (r>=496 && r<=498) return(PREV_TR);
-  if (r>=502 && r<=505) return(NEXT_TR);
-  if (r>=487 && r<=487) return(MODE);
-  if (r>=465 && r<=465) return(MUTE); 
+  if (r>=1007 && r<=1009) return(VOL_UP);
+  if (r>=1015 && r<=1018) return(VOL_DN);
+  if (r>=967 && r<=968) return(PREV_TR);
+  if (r>=992 && r<=993) return(NEXT_TR);
+  if (r>=925 && r<=926) return(MODE);
+  if (r>=847 && r<=848) return(MUTE); 
   return (0);
 }
 
